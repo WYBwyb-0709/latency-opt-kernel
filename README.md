@@ -82,6 +82,8 @@ make -j$(nproc)
 | `CONFIG_NO_HZ_FULL` | 开启（配合 `nohz_full=` 隔离 CPU） |
 | `CONFIG_DEFAULT_BBR` | cubic → bbr |
 | `CONFIG_CPU_IDLE_GOV_TEO` | menu → teo |
+| `CONFIG_INTEL_IDLE` | 未启用 → **启用**（用 MWAIT 精确控制 C-state 驻留与延迟，x86 通用） |
+| `CONFIG_SCHED_CORE` | 未启用 → **启用**（SMT 核调度，游戏/Proton 可用 PR_SCHED_CORE 降低兄弟线程争抢） |
 | `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE` | userspace → performance |
 | `CONFIG_CONSOLE_LOGLEVEL_DEFAULT` | 7 → 4 |
 
