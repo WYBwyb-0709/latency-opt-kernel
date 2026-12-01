@@ -6,14 +6,33 @@
 
 set -euo pipefail
 
+missing=""
+for tool in gcc make flex bison bc; do
+    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+    echo "Missing build tools:$missing"
+    echo "Install them first, e.g.:"
+    echo "  apt-get install -y build-essential flex bison bc libelf-dev libssl-dev"
+    echo "or run scripts/setup-env.sh which does this automatically."
+    exit 1
+fi
+
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
 KERNEL_PATH="${1:-/workspace/linux-6.18}"
-PATCHES_DIR="$(cd "$(dirname "$0")" && pwd)"
-PATCH="${PATCHES_DIR}/latency-opt-v1.patch"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Support both layouts: flat (patch beside script) and repo (../patches, ../config)
+if [ -f "${SCRIPT_DIR}/latency-opt-v1.patch" ]; then
+    REPO_ROOT="${SCRIPT_DIR}"
+else
+    REPO_ROOT="$(dirname "${SCRIPT_DIR}")"
+fi
+PATCH="${REPO_ROOT}/patches/latency-opt-v1.patch"
+CONFIG="${REPO_ROOT}/config/latency-opt.config"
 
 echo -e "${GREEN}==================================================${NC}"
 echo -e "${GREEN}  Latency Optimization Patch Applicator v1${NC}"
@@ -44,8 +63,8 @@ echo ""
 
 # Kernel configuration: ship the tuned config (THP/BBR/NO_HZ_FULL/perf governor).
 echo -e "${YELLOW}Installing tuned kernel config...${NC}"
-if [ -f "${PATCHES_DIR}/latency-opt.config" ]; then
-    cp "${PATCHES_DIR}/latency-opt.config" .config
+if [ -f "${CONFIG}" ]; then
+    cp "${CONFIG}" .config
     make olddefconfig
 else
     echo -e "${YELLOW}tuned config missing, falling back to defconfig${NC}"
@@ -54,7 +73,7 @@ fi
 echo ""
 
 echo -e "${GREEN}==================================================${NC}"
-echo -e "${GREEN}  Done. Changes applied (14 files, +63/-23):${NC}"
+echo -e "${GREEN}  Done. Changes applied (14 files, +69/-25):${NC}"
 echo -e "${GREEN}==================================================${NC}"
 echo "  include/linux/sched.h    PF_INTERACTIVE flag"
 echo "  kernel/sched/fair.c      EEVDF slice 0.5ms, interactive boost,"

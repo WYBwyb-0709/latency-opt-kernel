@@ -25,10 +25,16 @@ index 5b3a100ab..e575312ce 100644
  
  /*
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index e4f6323d7..ecc868ea9 100644
+index e4f6323d7..2f7c206ea 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
-@@ -1832,6 +1832,7 @@ extern struct pid __rcu *cad_pid;
+@@ -1826,12 +1826,12 @@ extern struct pid __rcu *cad_pid;
+ #define PF_RANDOMIZE		0x00400000	/* Randomize virtual address space */
+ #define PF_NO_NOTIFY_SIGNAL	0x00800000	/* see no_notify_signal_save() */
+ #define PF__HOLE__01000000	0x01000000
+-#define PF__HOLE__02000000	0x02000000
+ #define PF_NO_SETAFFINITY	0x04000000	/* Userland is not allowed to meddle with cpus_mask */
+ #define PF_MCE_EARLY		0x08000000      /* Early kill for mce process policy */
  #define PF_MEMALLOC_PIN		0x10000000	/* Allocations constrained to zones which allow long term pinning.
  						 * See memalloc_pin_save() */
  #define PF_BLOCK_TS		0x20000000	/* plug has ts that needs updating */
@@ -37,7 +43,7 @@ index e4f6323d7..ecc868ea9 100644
  #define PF_SUSPEND_TASK		0x80000000      /* This thread called freeze_processes() and should not be frozen */
  
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 1a088d457..8b43b500a 100644
+index 1a088d457..1e0ef6908 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -3900,6 +3900,10 @@ ttwu_do_activate(struct rq *rq, struct task_struct *p, int wake_flags,
@@ -51,8 +57,21 @@ index 1a088d457..8b43b500a 100644
  	activate_task(rq, p, en_flags);
  	wakeup_preempt(rq, p, wake_flags);
  
+@@ -8126,6 +8130,12 @@ int io_schedule_prepare(void)
+ void io_schedule_finish(int token)
+ {
+ 	current->in_iowait = token;
++	/*
++	 * lat-opt: the interactivity hint is only valid for the wakeup that
++	 * follows this io wait. Clearing it here prevents a task that once
++	 * slept on IO from keeping the short-slice/preempt advantage forever.
++	 */
++	current->flags &= ~PF_INTERACTIVE;
+ }
+ 
+ /*
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 79f6b3a4f..7729460b1 100644
+index 79f6b3a4f..aef416317 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -82,10 +82,10 @@ unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
@@ -89,23 +108,7 @@ index 79f6b3a4f..7729460b1 100644
  #endif
  
  #ifdef CONFIG_NUMA_BALANCING
-@@ -4867,10 +4871,15 @@ static void reweight_eevdf(struct cfs_rq *cfs_rq, struct sched_entity *se,
- 	bool curr = cfs_rq->curr == se;
- 	bool rel_vprot = false;
- 	u64 avruntime = 0;
-+	struct task_struct *p = entity_is_task(se) ? task_of(se) : NULL;
- 
- 	if (se->h_load.weight == weight)
- 		return;
- 
-+	/* Interactive I/O boost: double weight for interactive tasks in io wait */
-+	if (p && (p->flags & PF_INTERACTIVE) && p->in_iowait)
-+		weight = min(weight * 2, 1UL << 20);
-+
- 	if (on_rq) {
- 		avruntime = avg_vruntime(cfs_rq);
- 		se->vlag = entity_lag(cfs_rq, se, avruntime);
-@@ -6332,11 +6341,19 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
+@@ -6332,11 +6336,19 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
  	unsigned int nr_queued = cfs_rq->h_nr_queued;
  	bool update_zero = false;
  	s64 lag = 0;
@@ -125,19 +128,21 @@ index 79f6b3a4f..7729460b1 100644
  	if (flags & ENQUEUE_QUEUED)
  		nr_queued -= 1;
  
-@@ -10229,6 +10246,18 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
+@@ -10229,6 +10241,20 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
  			preempt_action = preempt_sync(rq, wake_flags, pse, se);
  	}
  
 +	/*
-+	 * PREDICTIVE_PREEMPT: interactive tasks whose vruntime is within one
-+	 * base slice of current preempt immediately to minimize latency.
++	 * PREDICTIVE_PREEMPT: an interactive wakee that is already eligible and
++	 * only slightly ahead of the donor preempts now instead of waiting for
++	 * the next tick. Requiring eligibility and a positive (ahead) gap keeps
++	 * EEVDF fairness intact and avoids preempting for a lagging wakee.
 +	 */
-+	if (sched_feat(PREDICTIVE_PREEMPT) && (p->flags & PF_INTERACTIVE)) {
-+		s64 vruntime_gap = (s64)(se->vruntime - pse->vruntime);
-+		if (vruntime_gap < 0)
-+			vruntime_gap = -vruntime_gap;
-+		if (vruntime_gap < (s64)sysctl_sched_base_slice)
++	if (sched_feat(PREDICTIVE_PREEMPT) && (p->flags & PF_INTERACTIVE) &&
++	    entity_eligible(cfs_rq, pse)) {
++		s64 gap = (s64)(se->vruntime - pse->vruntime);
++
++		if (gap > 0 && gap < (s64)sysctl_sched_base_slice)
 +			goto preempt;
 +	}
 +
